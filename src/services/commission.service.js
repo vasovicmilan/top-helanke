@@ -1,0 +1,134 @@
+import commissionRepo from "../repositories/commission-entry.repository.js";
+import orderService from "./order.service.js";
+import { ORDER_COMMISSION_GRACE_PERIOD_DAYS } from "../config/shop.config.js";
+import { logInfo, logError } from "../utils/logger.util.js";
+
+const ORDER_TERMINAL_NO_COMMISSION_STATUSES = ["cancelled", "returned", "refunded"];
+
+/**
+ * Called when an order is confirmed. Only a partner-referred order generates a
+ * commission. Recorded as "pending", not "earned" - see
+ * processGracePeriodCommissions for how it resolves.
+ */
+export async function recordOrderCommission(orderId) {
+  const order = await orderService.getOrderForCommission(orderId);
+  if (!order || !order.coupon?.partner) return;
+
+  const baseValue = order.totalPrice || 0;
+  if (baseValue <= 0) return;
+
+  const partner = order.coupon.partner;
+  await commissionRepo.createCommissionEntry({
+    partner: partner._id || partner,
+    order: order._id,
+    baseValue,
+    rate: partner.commissionRate ?? 0,
+    amount: round2(baseValue * ((partner.commissionRate ?? 0) / 100)),
+    status: "pending",
+  });
+
+  logInfo("Pending commission recorded for confirmed order", { orderId, partnerId: partner._id || partner });
+}
+
+/**
+ * Called when an order reaches "completed" - a terminal state with no path back
+ * to cancelled/returned/refunded (see order-status-transitions.js). Since there's
+ * no remaining risk of reversal once an order is explicitly marked completed,
+ * its pending commission can be promoted to "earned" immediately rather than
+ * waiting out the rest of the 14-day grace period. This is a fast-track
+ * alongside processGracePeriodCommissions, not a replacement for it - most
+ * orders are never explicitly marked "completed" and still resolve via the cron.
+ */
+export async function promoteOrderCommissionOnCompletion(orderId) {
+  const entry = await commissionRepo.findPendingCommissionByOrder(orderId);
+  if (!entry) return;
+
+  await commissionRepo.updateCommissionEntryById(entry._id, { status: "earned", earnedAt: new Date() });
+  logInfo("Commission promoted to earned - order marked completed before the grace period closed", {
+    orderId,
+    commissionEntryId: entry._id,
+  });
+}
+
+/**
+ * Cron target (see jobs/commission-jobs.js). Every pending order-sourced entry
+ * either resolves to "earned" (grace period passed, order still valid) or
+ * "reversed" (the order was cancelled/returned/refunded before the window closed).
+ */
+export async function processGracePeriodCommissions() {
+  const pending = await commissionRepo.findPendingOrderCommissions();
+  const cutoff = new Date();
+  cutoff.setDate(cutoff.getDate() - ORDER_COMMISSION_GRACE_PERIOD_DAYS);
+
+  let earned = 0;
+  let reversed = 0;
+  let stillPending = 0;
+
+  for (const entry of pending) {
+    try {
+      const order = entry.order;
+      if (!order) {
+        await commissionRepo.updateCommissionEntryById(entry._id, {
+          status: "reversed",
+          reversedAt: new Date(),
+          reversalReason: "Porudžbina više ne postoji",
+        });
+        reversed += 1;
+        continue;
+      }
+
+      if (ORDER_TERMINAL_NO_COMMISSION_STATUSES.includes(order.status)) {
+        await commissionRepo.updateCommissionEntryById(entry._id, {
+          status: "reversed",
+          reversedAt: new Date(),
+          reversalReason: `Porudžbina je u statusu "${order.status}"`,
+        });
+        reversed += 1;
+        continue;
+      }
+
+      const orderConfirmedAt = new Date(order.createdAt);
+      if (orderConfirmedAt <= cutoff) {
+        await commissionRepo.updateCommissionEntryById(entry._id, { status: "earned", earnedAt: new Date() });
+        earned += 1;
+      } else {
+        stillPending += 1;
+      }
+    } catch (error) {
+      logError("Failed to resolve a pending commission entry", error, { commissionEntryId: entry._id });
+    }
+  }
+
+  logInfo("Commission grace-period sweep complete", { total: pending.length, earned, reversed, stillPending });
+  return { total: pending.length, earned, reversed, stillPending };
+}
+
+function round2(value) {
+  return Math.round(value * 100) / 100;
+}
+
+/**
+ * Total earned (not paid, not reversed) for one partner - used by
+ * payout-request.service.js's balance calculation, so that service doesn't need
+ * to reach into commission-entry.repository.js directly.
+ */
+export async function getEarnedTotal(partnerId) {
+  return commissionRepo.sumEarnedAmount({ partner: partnerId });
+}
+
+/**
+ * Paginated commission history for one partner - used by the partner admin
+ * detail page and the partner's own dashboard, so neither has to import
+ * commission-entry.repository.js directly.
+ */
+export async function listCommissionsForEarner({ partner = null, status = null, limit = 10, page = 1 } = {}) {
+  return commissionRepo.findCommissionEntries({ filters: { partner, status }, limit, page });
+}
+
+export default {
+  recordOrderCommission,
+  promoteOrderCommissionOnCompletion,
+  processGracePeriodCommissions,
+  getEarnedTotal,
+  listCommissionsForEarner,
+};

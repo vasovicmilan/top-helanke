@@ -1,0 +1,37 @@
+<%- include("../includes/head") %>
+<%- include("../includes/components/portal-header", { portalHome: "/moj-partner-nalog" }) %>
+
+<main class="container py-4">
+  <h1 class="h3 mb-4">Katalog za deljenje</h1>
+  <%- include("../includes/components/partner-tabs") %>
+
+  <% if (!data.hasCode) { %>
+    <div class="alert alert-warning">Nemate aktivan referalni kod - kontaktirajte administratora.</div>
+  <% } else { %>
+    <p class="text-muted mb-4">Kopirajte link ispod za bilo koji proizvod i podelite ga - vaš kod se automatski primenjuje.</p>
+
+    <form method="GET" action="/moj-partner-nalog/katalog" class="mb-4" style="max-width:400px;">
+      <input type="text" name="search" class="form-control" placeholder="Pretraži proizvode..." value="<%= data.search %>">
+    </form>
+
+    <h2 class="h5 mt-4 mb-3">Proizvodi</h2>
+    <% if (data.products.length === 0) { %>
+      <p class="text-muted mb-4"><%= data.search ? "Nema proizvoda koji odgovaraju pretrazi." : "Nema dostupnih proizvoda." %></p>
+    <% } else { %>
+      <div class="list-group mb-2">
+        <% data.products.forEach(function(item) { %>
+          <div class="list-group-item d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-2 gap-sm-3">
+            <span><%= item.naziv %></span>
+            <div class="input-group input-group-sm w-100" style="max-width:400px;">
+              <input type="text" class="form-control" value="<%= item.referralLink %>" readonly data-referral-link-input>
+              <button type="button" class="btn btn-outline-secondary" data-copy-link-btn>Kopiraj</button>
+            </div>
+          </div>
+        <% }) %>
+      </div>
+      <%- include("../includes/pagination", { pagination: data.productsPagination }) %>
+    <% } %>
+  <% } %>
+</main>
+
+<%- include("../includes/portal-footer") %>

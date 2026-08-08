@@ -1,0 +1,48 @@
+import { Router } from "express";
+import { adminMiddleware } from "../../middlewares/admin.middleware.js";
+import { requirePermission } from "../../middlewares/permission.middleware.js";
+import { adminLimiter } from "../../middlewares/rate-limiter.middleware.js";
+
+import * as DashboardController from "../../controllers/web/admin/dashboard.controller.js";
+import roleRoutes from "./admin/role.routes.js";
+import userRoutes from "./admin/user.routes.js";
+import profileRoutes from "./admin/profile.routes.js";
+import partnerRoutes from "./admin/partner.routes.js";
+import payoutRequestRoutes from "./admin/payout-request.routes.js";
+import logSummaryRoutes from "./admin/log-summary.routes.js";
+import categoryRoutes from "./admin/category.routes.js";
+import tagRoutes from "./admin/tag.routes.js";
+import postRoutes from "./admin/post.routes.js";
+import contactRoutes from "./admin/contact.routes.js";
+import couponRoutes from "./admin/coupon.routes.js";
+import newsletterRoutes from "./admin/news-letter.routes.js";
+import testimonialRoutes from "./admin/testimonial.routes.js";
+import productRoutes from "./admin/product.routes.js";
+import orderRoutes from "./admin/order.routes.js";
+import temporaryOrderRoutes from "./admin/temporary-order.routes.js";
+
+const router = Router();
+
+router.use(adminMiddleware);
+router.use(adminLimiter);
+
+router.get("/", DashboardController.dashboard);
+
+router.use("/role", requirePermission("manage_roles"), roleRoutes);
+router.use("/korisnici", requirePermission("manage_users"), userRoutes);
+router.use("/profil", profileRoutes);
+router.use("/partneri", requirePermission("manage_partners"), partnerRoutes);
+router.use("/isplate", requirePermission("manage_payouts"), payoutRequestRoutes);
+router.use("/logovi", requirePermission("view_logs"), logSummaryRoutes);
+router.use("/kategorije", requirePermission("manage_taxonomy"), categoryRoutes);
+router.use("/tagovi", requirePermission("manage_taxonomy"), tagRoutes);
+router.use("/blog", requirePermission("manage_blog"), postRoutes);
+router.use("/kontakt", requirePermission("manage_marketing"), contactRoutes);
+router.use("/kuponi", requirePermission("manage_coupons"), couponRoutes);
+router.use("/newsletter", requirePermission("manage_marketing"), newsletterRoutes);
+router.use("/testimoniali", requirePermission("manage_marketing"), testimonialRoutes);
+router.use("/proizvodi", requirePermission("manage_products"), productRoutes);
+router.use("/porudzbine", requirePermission("manage_orders"), orderRoutes);
+router.use("/privremene-porudzbine", requirePermission("manage_orders"), temporaryOrderRoutes);
+
+export default router;

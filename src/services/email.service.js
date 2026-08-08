@@ -1,0 +1,225 @@
+import ejs from "ejs";
+import fs from "fs";
+import path from "path";
+import { fileURLToPath } from "url";
+import { sendEmail } from "../integrations/email/email.provider.js";
+import { logError } from "../utils/logger.util.js";
+import { generateOrderInvoicePdf } from "../utils/invoice-pdf.util.js";
+import { infoRow, infoTable, statusTone, badge, ctaButton, linkFallback } from "../utils/email-content.util.js";
+import { formatDateTime } from "../utils/date.time.util.js";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const TEMPLATES_PATH = path.join(__dirname, "..", "views", "emails");
+
+const BASE_URL = process.env.BASE_URL || "https://beautymedica.rs";
+const SITE_NAME = process.env.SITE_NAME || "Top Helanke";
+const SUPPORT_EMAIL = process.env.SUPPORT_EMAIL || "top.helanke.ns@gmail.com";
+const ADMIN_EMAIL = process.env.ADMIN_EMAIL || SUPPORT_EMAIL;
+
+async function renderTemplate(templateName, data) {
+  try {
+    const templatePath = path.join(TEMPLATES_PATH, `${templateName}.ejs`);
+    const templateContent = fs.readFileSync(templatePath, "utf8");
+
+    return ejs.render(
+      templateContent,
+      {
+        ...data,
+        BASE_URL,
+        SITE_NAME,
+        SUPPORT_EMAIL,
+        currentYear: new Date().getFullYear(),
+        infoRow,
+        infoTable,
+        statusTone,
+        badge,
+        ctaButton,
+        linkFallback,
+      },
+      { cache: false, filename: templatePath, root: TEMPLATES_PATH }
+    );
+  } catch (error) {
+    logError(`[EMAIL] Template error (${templateName})`, error);
+    throw error;
+  }
+}
+
+// Admin-facing notifications all get a "[SiteName] [TAG] ..." subject instead of a
+// free-form sentence, so a Gmail filter matching subject:"[TERMIN]" (etc.) can
+// auto-label/auto-file them - one filter per category instead of guessing at wording.
+function adminSubject(tag, summary) {
+  return `[${SITE_NAME}] [${tag}] ${summary}`;
+}
+
+// ==================== ACCOUNT ====================
+
+export async function sendAccountConfirmationEmail({ email, firstName }, confirmToken) {
+  const html = await renderTemplate("account-confirmation", {
+    firstName,
+    confirmationUrl: `${BASE_URL}/auth/verifikacija/${confirmToken}`,
+  });
+  return sendEmail({ to: email, subject: `Dobrodošli u ${SITE_NAME} - potvrdite vaš nalog`, html });
+}
+
+// sent when a guest checkout auto-creates a lightweight account - invites them to set a
+// password using the same reset-token flow as "forgot password" (see user.service.js)
+export async function sendClaimAccountEmail({ email, firstName }, resetToken) {
+  const html = await renderTemplate("password-reset", {
+    firstName,
+    resetUrl: `${BASE_URL}/preuzmi-nalog/${resetToken}`,
+    isAccountClaim: true,
+  });
+  return sendEmail({ to: email, subject: `Vaša porudžbina je primljena - preuzmite vaš ${SITE_NAME} nalog`, html });
+}
+
+export async function sendPasswordResetEmail({ email, firstName }, resetToken) {
+  const html = await renderTemplate("password-reset", {
+    firstName,
+    resetUrl: `${BASE_URL}/resetovanje-lozinke/${resetToken}`,
+    isAccountClaim: false,
+  });
+  return sendEmail({ to: email, subject: `Reset lozinke - ${SITE_NAME}`, html });
+}
+
+export async function sendPasswordChangedEmail({ email, firstName }) {
+  const html = await renderTemplate("password-changed", { firstName });
+  return sendEmail({ to: email, subject: `Vaša lozinka je promenjena - ${SITE_NAME}`, html });
+}
+
+export async function sendAccountDeactivatedEmail({ email, firstName }) {
+  const html = await renderTemplate("account-deactivated", { firstName });
+  return sendEmail({ to: email, subject: `Nalog deaktiviran - ${SITE_NAME}`, html });
+}
+
+// covers approved/paid/rejected - one partner at a time
+export async function sendPayoutStatusUpdateEmail({ email, firstName }, payoutRequest, status) {
+  const html = await renderTemplate("payout-status-update", { firstName, payoutRequest, status });
+  return sendEmail({ to: email, subject: `Status zahteva za isplatu ažuriran - ${SITE_NAME}`, html });
+}
+
+// ==================== ORDERS ====================
+
+export async function sendOrderConfirmationRequestEmail({ email, firstName }, { temporaryOrderId, verificationToken, tokenExpiration }) {
+  const html = await renderTemplate("order-confirmation-request", {
+    firstName,
+    confirmUrl: `${BASE_URL}/korpa/potvrda/${temporaryOrderId}/${verificationToken}`,
+    tokenExpiration: formatDateTime(tokenExpiration),
+  });
+  return sendEmail({ to: email, subject: `Potvrdite porudžbinu - ${SITE_NAME}`, html });
+}
+
+export async function sendOrderReceivedEmail({ email, firstName }, order) {
+  const html = await renderTemplate("order-received", { firstName, order, manageUrl: `${BASE_URL}/nalog/porudzbine` });
+
+  let attachments = [];
+  try {
+    const pdfBuffer = await generateOrderInvoicePdf(order);
+    attachments = [{ filename: `porudzbina-${order.id}.pdf`, content: pdfBuffer, contentType: "application/pdf" }];
+  } catch (error) {
+    logError("[EMAIL] Failed to generate order invoice PDF - sending confirmation without it", error, { orderId: order.id });
+  }
+
+  return sendEmail({ to: email, subject: `Porudžbina potvrđena - ${SITE_NAME}`, html, attachments });
+}
+
+// generic fallback for processing/shipped/delivered/completed/cancelled/returned/refunded
+export async function sendOrderStatusUpdateEmail({ email, firstName }, order, status) {
+  const html = await renderTemplate("order-status-update", { firstName, order, status });
+  return sendEmail({ to: email, subject: `Status porudžbine ažuriran - ${SITE_NAME}`, html });
+}
+
+export async function notifyAdminNewOrder(order) {
+  const html = await renderTemplate("admin-new-order", { order, adminUrl: `${BASE_URL}/admin/porudzbine/detalji/${order.id}` });
+  const summary = `${order.korisnik?.ime || "Klijent"} - ${order.ukupnaCena || ""}`;
+  return sendEmail({ to: ADMIN_EMAIL, subject: adminSubject("PORUDŽBINA", summary), html });
+}
+
+// only fired when the CUSTOMER cancels their own order - admin already knows about
+// cancellations they trigger themselves, same reasoning as notifyAdminAppointmentCancelled
+export async function notifyAdminOrderCancelled(order) {
+  const html = await renderTemplate("admin-order-cancelled", { order, adminUrl: `${BASE_URL}/admin/porudzbine/detalji/${order.id}` });
+  const summary = `Otkazano od kupca - ${order.korisnik?.ime || "Klijent"} (${order.ukupnaCena || ""})`;
+  return sendEmail({ to: ADMIN_EMAIL, subject: adminSubject("PORUDŽBINA", summary), html });
+}
+
+// ==================== PRODUCTS ====================
+
+export async function notifyAdminStockAlert({ productId, productName, sku, variantLabel, stock, isOutOfStock }) {
+  const html = await renderTemplate("admin-stock-alert", {
+    productName,
+    sku,
+    variantLabel,
+    stock,
+    isOutOfStock,
+    adminUrl: `${BASE_URL}/admin/proizvodi/izmena/${productId}`,
+  });
+  const label = isOutOfStock ? "RASPRODATO" : "NISKO STANJE";
+  return sendEmail({ to: ADMIN_EMAIL, subject: adminSubject(label, `${productName} - ${variantLabel}`), html });
+}
+
+// ==================== MARKETING ====================
+
+export async function notifyAdminNewContact(contact) {
+  const html = await renderTemplate("admin-new-contact", { contact, adminUrl: `${BASE_URL}/admin/kontakt/detalji/${contact.contactId}` });
+  const fullName = `${contact.firstName || ""} ${contact.lastName || ""}`.trim() || "Nepoznat pošiljalac";
+  const summary = contact.topic ? `${fullName} - ${contact.topic}` : fullName;
+  return sendEmail({ to: ADMIN_EMAIL, subject: adminSubject("KONTAKT", summary), html });
+}
+
+export async function notifyAdminNewTestimonial(testimonial) {
+  const html = await renderTemplate("admin-new-testimonial", { testimonial });
+  const stars = "★".repeat(testimonial.rating || 0);
+  const summary = testimonial.subject ? `${testimonial.name || "Anonimno"} - ${testimonial.subject} (${stars})` : `${testimonial.name || "Anonimno"} (${stars})`;
+  return sendEmail({ to: ADMIN_EMAIL, subject: adminSubject("TESTIMONIJAL", summary), html });
+}
+
+export async function sendNewsletterWelcomeEmail({ email }, unsubscribeToken) {
+  const html = await renderTemplate("newsletter-welcome", { unsubscribeUrl: `${BASE_URL}/newsletter/odjava/${unsubscribeToken}` });
+  return sendEmail({ to: email, subject: `Dobrodošli u ${SITE_NAME} newsletter`, html });
+}
+
+export async function sendNewsletterCampaign(subscribers, campaign) {
+  const results = [];
+  for (const subscriber of subscribers) {
+    try {
+      const html = await renderTemplate("newsletter-campaign", {
+        email: subscriber.email,
+        campaign,
+        unsubscribeUrl: `${BASE_URL}/newsletter/odjava/${subscriber.unsubscribeToken}`,
+      });
+      const result = await sendEmail({ to: subscriber.email, subject: campaign.subject, html });
+      results.push({ email: subscriber.email, sent: true, messageId: result.messageId });
+    } catch (error) {
+      results.push({ email: subscriber.email, sent: false, error: error.message });
+    }
+  }
+  return results;
+}
+
+// ==================== ADMIN REPORTS ====================
+
+export async function sendLogReportEmail(periodLabel, dateRangeLabel, summary, attachments = []) {
+  const html = await renderTemplate("admin-log-report", { periodLabel, dateRangeLabel, ...summary });
+  return sendEmail({ to: ADMIN_EMAIL, subject: adminSubject("IZVEŠTAJ", `${periodLabel} (${dateRangeLabel})`), html, attachments });
+}
+
+export default {
+  sendAccountConfirmationEmail,
+  sendClaimAccountEmail,
+  sendPasswordResetEmail,
+  sendPasswordChangedEmail,
+  sendAccountDeactivatedEmail,
+  sendPayoutStatusUpdateEmail,
+  sendOrderConfirmationRequestEmail,
+  sendOrderReceivedEmail,
+  sendOrderStatusUpdateEmail,
+  notifyAdminNewOrder,
+  notifyAdminOrderCancelled,
+  notifyAdminStockAlert,
+  notifyAdminNewContact,
+  notifyAdminNewTestimonial,
+  sendNewsletterWelcomeEmail,
+  sendNewsletterCampaign,
+  sendLogReportEmail,
+};

@@ -1,0 +1,62 @@
+import { Schema, model } from "mongoose";
+
+export const RESERVED_ROLE_NAMES = ["admin", "partner", "user"];
+
+export const PERMISSIONS = [
+  "access_admin_panel",
+  "manage_users",
+  "manage_roles",
+  "manage_taxonomy",
+  "manage_blog",
+  "manage_marketing",
+  "manage_coupons",
+  "manage_products",
+  "manage_orders",
+  "manage_partners",
+  "manage_payouts",
+  "view_own_commissions",
+  "view_logs",
+  "view_dashboard",
+];
+
+const RoleSchema = new Schema(
+  {
+    name: {
+      type: String,
+      required: true,
+      unique: true,
+      trim: true,
+      lowercase: true,
+      match: [
+        /^[a-z][a-z0-9 _-]{1,49}$/,
+        "Naziv role mora počinjati slovom i sadržati samo mala slova, brojeve, razmake, crtice ili donje crte (2-50 karaktera).",
+      ],
+    },
+
+    description: {
+      type: String,
+      trim: true,
+    },
+
+    permissions: [
+      {
+        type: String,
+        enum: PERMISSIONS,
+      },
+    ],
+
+    isDefault: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+
+    priority: {
+      type: Number,
+      default: 0,
+    },
+  },
+  { timestamps: true }
+);
+
+export default model("Role", RoleSchema);

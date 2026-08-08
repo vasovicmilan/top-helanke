@@ -1,0 +1,12 @@
+<%- include("_layout", {
+  title: "Nalog deaktiviran",
+  eyebrow: "Nalog",
+  heading: `Nalog deaktiviran${typeof firstName !== 'undefined' && firstName ? ', ' + firstName : ''}`,
+  preheader: "Vaš nalog je deaktiviran",
+  body: `
+    <p style="font-size:14px; color:#5b564f; line-height:1.6; margin:0;">
+      Vaš nalog je uspešno deaktiviran. Žao nam je što odlazite - ako se predomislite ili je ovo bila greška,
+      javite nam se na <a href="mailto:${SUPPORT_EMAIL}" style="color:#7a5c3e;">${SUPPORT_EMAIL}</a>.
+    </p>
+  `
+}) %>

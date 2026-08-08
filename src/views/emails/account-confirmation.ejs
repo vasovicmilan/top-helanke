@@ -1,0 +1,13 @@
+<%- include("_layout", {
+  title: "Potvrdite vaš nalog",
+  eyebrow: "Nalog",
+  heading: `Dobrodošli${typeof firstName !== 'undefined' && firstName ? ', ' + firstName : ''}!`,
+  preheader: "Kliknite da potvrdite vašu email adresu",
+  body: `
+    <p style="font-size:14px; color:#5b564f; line-height:1.6; margin:0 0 8px;">
+      Hvala što ste se registrovali. Potvrdite email adresu da aktivirate nalog.
+    </p>
+    ${ctaButton(confirmationUrl, "Potvrdi nalog")}
+    ${linkFallback(confirmationUrl)}
+  `
+}) %>
